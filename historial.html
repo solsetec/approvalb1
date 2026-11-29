@@ -66,6 +66,12 @@
     .state .big { font-size: 34px; margin-bottom: 8px; }
     .notice { background: var(--bg2); border-radius: 10px; padding: 9px 12px; font-size: 13px; color: var(--hint); margin-bottom: 10px; }
     .more { display: block; width: 100%; margin-top: 6px; padding: 11px; border: none; border-radius: 10px; background: var(--bg2); color: var(--link); font-size: 14px; cursor: pointer; }
+    .pdf-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 12px; margin: 0 0 14px; border: none; border-radius: 10px; background: var(--btn); color: var(--btn-text); font-size: 15px; font-weight: 600; cursor: pointer; }
+    .pdf-btn:disabled { opacity: .6; }
+    .pdf-btn .spinner { width: 16px; height: 16px; border-width: 2px; margin: 0; border-color: rgba(255,255,255,.4); border-top-color: var(--btn-text); }
+    .toast { border-radius: 10px; padding: 9px 12px; font-size: 13px; margin: -6px 0 14px; }
+    .toast.ok { background: rgba(31,157,85,.12); color: var(--ok); }
+    .toast.bad { background: rgba(214,69,69,.12); color: var(--bad); }
     .spinner { width: 28px; height: 28px; border: 3px solid var(--bg2); border-top-color: var(--btn); border-radius: 50%; animation: spin .8s linear infinite; margin: 0 auto 10px; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
@@ -232,10 +238,67 @@
           <div class="kpi"><div class="v" style="font-size:15px">${fmtDur(s.avg_response_seconds)}</div><div class="l">Tiempo promedio</div>
             <div class="split" style="color:var(--hint)">mediana ${fmtDur(s.median_response_seconds)}</div></div>
         </div>
+        <button class="pdf-btn" id="pdf">📄 Recibir PDF en el chat</button>
+        <div id="pdf-msg" hidden></div>
         <div id="list"></div>
         <button class="more" id="more" hidden>Ver más</button>`;
       $('more').onclick = renderMore;
+      $('pdf').onclick = sendPdf;
       renderMore();
+    }
+
+    function currentFilters() {
+      const range = currentRange();
+      if (!range) return null;
+      return {
+        from: range.from,
+        to: range.to,
+        client_id: $('client').value || null,
+        status: $('status').value || null,
+        doc_type: $('doctype').value || null,
+      };
+    }
+
+    function pdfMsg(kind, text) {
+      const m = $('pdf-msg');
+      m.className = `toast ${kind}`;
+      m.textContent = text;
+      m.hidden = false;
+    }
+
+    async function sendPdf() {
+      const btn = $('pdf');
+      const filters = currentFilters();
+      if (!filters || btn.disabled) return;
+      btn.disabled = true;
+      btn.innerHTML = '<div class="spinner"></div> Generando PDF…';
+      $('pdf-msg').hidden = true;
+      try {
+        const res = await fetch(API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ initData: tg.initData, accion: 'pdf', ...filters }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.sent) {
+          tg?.HapticFeedback?.notificationOccurred?.('success');
+          pdfMsg('ok', 'Listo. Te enviamos el PDF al chat del bot; cierra el reporte para verlo.');
+        } else {
+          tg?.HapticFeedback?.notificationOccurred?.('error');
+          const msg = {
+            too_many_requests: 'Ya enviamos un PDF hace unos segundos. Espera un momento antes de pedir otro.',
+            expired: 'La sesión expiró. Cierra y vuelve a abrir el reporte desde el bot.',
+            empty: 'No hay decisiones para incluir en el PDF.',
+            telegram_failed: 'No pudimos enviarte el PDF por Telegram. Intenta de nuevo en un momento.',
+          }[data.reason || data.error] || 'No se pudo generar el PDF. Intenta de nuevo en un momento.';
+          pdfMsg('bad', msg);
+        }
+      } catch {
+        pdfMsg('bad', 'Sin conexión con el servidor. Revisa tu red e intenta de nuevo.');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '📄 Recibir PDF en el chat';
+      }
     }
 
     function card(i) {
@@ -276,7 +339,7 @@
         if (!$('to').value) $('to').valueAsDate = new Date();
         if (!$('from').value) { const f = new Date(); f.setDate(f.getDate() - 29); $('from').valueAsDate = f; }
       }
-      tg?.HapticFeedback?.selectionChanged();
+      tg?.HapticFeedback?.selectionChanged?.();
       load();
     });
     ['client', 'status', 'doctype', 'from', 'to'].forEach((id) => $(id).addEventListener('change', load));
